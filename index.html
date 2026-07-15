@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en" data-theme="systems">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A beginner-first, end-to-end visual guide to ZeRO: Memory Optimizations Toward Training Trillion Parameter Models.">
+  <meta property="og:title" content="ZeRO — Paper 24 Explained">
+  <meta property="og:description" content="Intuition, visual mechanism, math, worked example, implementation notes, interview prep, and quiz.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://darshfatwani.github.io/paper-24-zero-memory-optimization/">
+  <meta property="og:image" content="https://darshfatwani.github.io/paper-24-zero-memory-optimization/og.jpg">
+  <link rel="canonical" href="https://darshfatwani.github.io/paper-24-zero-memory-optimization/">
+  <title>ZeRO · Paper 24 Explained</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#lesson">Skip to lesson</a>
+  <div class="reading-line" aria-hidden="true"><span id="reading-progress"></span></div>
+  <header class="site-header">
+    <a class="brand" href="#top" aria-label="Paper explained home">
+      <span class="brand-mark">P/24</span>
+      <span>Paper, decoded.</span>
+    </a>
+    <nav class="desktop-nav" aria-label="Lesson sections">
+      <a href="#intuition">Intuition</a>
+      <a href="#visual">Visual</a>
+      <a href="#math">Math</a>
+      <a href="#paper">Paper guide</a>
+      <a href="#interview">Interview</a>
+    </nav>
+    <a class="header-link" href="https://arxiv.org/abs/1910.02054" target="_blank" rel="noreferrer">Original paper ↗</a>
+  </header>
+
+  <main id="lesson">
+    <section class="hero" id="top">
+      <div class="hero-copy reveal">
+        <div class="meta-row">
+          <span class="pill">Paper 24 / 27</span>
+          <span>Distributed Training</span>
+          <span>2019</span>
+        </div>
+        <p class="kicker">ZERO → INTUITION → MATH → IMPLEMENTATION</p>
+        <h1>ZeRO: Memory Optimizations Toward Training Trillion Parameter Models</h1>
+        <p class="hero-summary">ZeRO removes data-parallel memory redundancy by partitioning optimizer states, gradients, and parameters across workers while preserving the mathematics of ordinary data parallelism.</p>
+        <div class="hero-actions">
+          <a class="button button-primary" href="#problem">Start the lesson</a>
+          <a class="button button-secondary" href="https://arxiv.org/pdf/1910.02054" target="_blank" rel="noreferrer">Open paper PDF ↗</a>
+        </div>
+      </div>
+      <aside class="paper-ticket reveal" aria-label="Paper overview">
+        <div class="ticket-top"><span>READING PASS</span><strong>24</strong></div>
+        <div class="ticket-center">
+          <p>ZeRO</p>
+          <div class="ticket-code" aria-hidden="true"><i style="height:36px"></i><i style="height:15px"></i><i style="height:22px"></i><i style="height:29px"></i><i style="height:36px"></i><i style="height:15px"></i><i style="height:22px"></i><i style="height:29px"></i><i style="height:36px"></i><i style="height:15px"></i><i style="height:22px"></i><i style="height:29px"></i><i style="height:36px"></i><i style="height:15px"></i><i style="height:22px"></i><i style="height:29px"></i><i style="height:36px"></i><i style="height:15px"></i><i style="height:22px"></i><i style="height:29px"></i><i style="height:36px"></i><i style="height:15px"></i></div>
+        </div>
+        <dl>
+          <div><dt>Authors</dt><dd>Rajbhandari et al.</dd></div>
+          <div><dt>Level</dt><dd>Intermediate</dd></div>
+          <div><dt>Time</dt><dd>65 min</dd></div>
+          <div><dt>arXiv</dt><dd>1910.02054</dd></div>
+        </dl>
+      </aside>
+    </section>
+
+    <section class="lesson-strip" aria-label="Lesson path">
+      <span><b>01</b>Problem</span>
+<span><b>02</b>Intuition</span>
+<span><b>03</b>Mechanism</span>
+<span><b>04</b>Math</span>
+<span><b>05</b>Example</span>
+<span><b>06</b>Build</span>
+<span><b>07</b>Read</span>
+<span><b>08</b>Recall</span>
+<span><b>09</b>Interview</span>
+<span><b>10</b>Quiz</span>
+    </section>
+
+    <section class="content-section" id="prerequisites" data-section="prerequisites">
+      
+  <div class="section-head">
+    <p class="eyebrow">Before you begin</p>
+    <h2>Three ideas to know first</h2>
+    <p class="section-lede">Do not worry if these are fuzzy. Use them as a checklist, then return after the lesson.</p>
+  </div>
+      <div class="prereq-grid"><article><span>01</span><p>Data parallel training</p></article>
+<article><span>02</span><p>Adam optimizer states</p></article>
+<article><span>03</span><p>Collective communication</p></article>
+<article><span>04</span><p>Mixed precision</p></article></div>
+      <button class="complete-button" type="button" data-complete="prerequisites">Mark section complete</button>
+    </section>
+
+    <section class="content-section split-section" id="problem" data-section="problem">
+      <div>
+  <div class="section-head">
+    <p class="eyebrow">01 · The problem</p>
+    <h2>Why did this paper need to exist?</h2>
+    
+  </div></div>
+      <div class="big-list"><article class="reveal"><span>01</span><p>Classic data parallelism copies the full parameters, gradients, and optimizer states onto every GPU.</p></article>
+<article class="reveal"><span>02</span><p>With mixed-precision Adam, model states can require roughly 16 bytes per parameter before activations, making memory—not FLOPs—the hard limit.</p></article>
+<article class="reveal"><span>03</span><p>ZeRO asks how to shard this redundant state without changing the global update or sacrificing useful data-parallel throughput.</p></article></div>
+      <button class="complete-button" type="button" data-complete="problem">Mark section complete</button>
+    </section>
+
+    <section class="content-section" id="intuition" data-section="intuition">
+      
+  <div class="section-head">
+    <p class="eyebrow">02 · Intuition</p>
+    <h2>Build the mental model before the equations</h2>
+    <p class="section-lede">If you can retell these ideas in your own words, the derivation will feel much lighter.</p>
+  </div>
+      <div class="intuition-grid"><article class="number-card reveal"><span>01</span><p>If every worker owns an identical filing cabinet, most storage is duplication. ZeRO gives each worker a different drawer and gathers a file only when computation needs it.</p></article>
+<article class="number-card reveal"><span>02</span><p>The three stages peel redundancy in increasing order: optimizer states first, then gradients, then parameters.</p></article>
+<article class="number-card reveal"><span>03</span><p>Reduce-scatter leaves each worker with only its gradient shard; all-gather reconstructs values that must be temporarily available everywhere.</p></article></div>
+      <button class="complete-button" type="button" data-complete="intuition">Mark section complete</button>
+    </section>
+
+    <section class="content-section visual-section" id="visual" data-section="visual">
+      
+  <div class="section-head">
+    <p class="eyebrow">03 · Visual mechanism</p>
+    <h2>The ZeRO stage staircase</h2>
+    <p class="section-lede">Each higher stage shards another class of model state across P data-parallel workers, reducing persistent memory while increasing coordination demands.</p>
+  </div>
+      <div class="visual-lab reveal" data-visual>
+        <div class="pipeline" role="img" aria-label="The ZeRO stage staircase: four-stage mechanism"><div class="pipeline-node is-active" data-node="0"><span>1</span><strong>Training batch</strong></div><div class="pipeline-arrow" aria-hidden="true">→</div>
+<div class="pipeline-node" data-node="1"><span>2</span><strong>Partition</strong></div><div class="pipeline-arrow" aria-hidden="true">→</div>
+<div class="pipeline-node" data-node="2"><span>3</span><strong>Communicate</strong></div><div class="pipeline-arrow" aria-hidden="true">→</div>
+<div class="pipeline-node" data-node="3"><span>4</span><strong>Synchronized update</strong></div></div>
+        <div class="visual-steps"><button type="button" class="visual-step is-active" data-step="0"><span>1</span>Stage 1 partitions Adam master weights and moment estimates.</button>
+<button type="button" class="visual-step" data-step="1"><span>2</span>Stage 2 also partitions gradients after reduction.</button>
+<button type="button" class="visual-step" data-step="2"><span>3</span>Stage 3 also partitions parameters and gathers layer shards just in time.</button>
+<button type="button" class="visual-step" data-step="3"><span>4</span>All workers still process different data and collectively produce the same logical update as data parallelism.</button></div>
+        <div class="visual-status" aria-live="polite"><span>Step 1</span><p>Stage 1 partitions Adam master weights and moment estimates.</p></div>
+      </div>
+      <button class="complete-button" type="button" data-complete="visual">Mark section complete</button>
+    </section>
+
+    <section class="content-section" id="math" data-section="math">
+      
+  <div class="section-head">
+    <p class="eyebrow">04 · The math</p>
+    <h2>Decode the equations, one block at a time</h2>
+    <p class="section-lede">Read the plain-English sentence first. Then match each symbol to its job.</p>
+  </div>
+      <div class="math-stack">
+      <article class="math-card reveal">
+        <div class="math-number">M1</div>
+        <div>
+          <h3>Mixed-precision Adam baseline</h3>
+          <div class="formula" role="math" aria-label="Mixed-precision Adam baseline">M_baseline ≈ 16N bytes per worker</div>
+          <p>A common accounting is 2 bytes for FP16 parameters, 2 for gradients, and 12 for FP32 master parameters plus two Adam moments.</p>
+          <details>
+            <summary>Decode every symbol</summary>
+            <ul class="symbol-list"><li>M_baseline: model-state memory per worker</li>
+<li>N: parameter count</li>
+<li>16 bytes: idealized state cost per parameter</li></ul>
+          </details>
+        </div>
+      </article>
+
+      <article class="math-card reveal">
+        <div class="math-number">M2</div>
+        <div>
+          <h3>Idealized stage memory</h3>
+          <div class="formula" role="math" aria-label="Idealized stage memory">S1: 4N + 12N/P;  S2: 2N + 14N/P;  S3: 16N/P bytes</div>
+          <p>As ZeRO shards more state across P workers, the replicated portion shrinks until every model-state category is divided by P.</p>
+          <details>
+            <summary>Decode every symbol</summary>
+            <ul class="symbol-list"><li>S1, S2, S3: stage memory estimates</li>
+<li>P: data-parallel workers</li>
+<li>N: parameters</li>
+<li>N/P: each worker&#039;s shard</li></ul>
+          </details>
+        </div>
+      </article>
+
+      <article class="math-card reveal">
+        <div class="math-number">M3</div>
+        <div>
+          <h3>Global gradient equivalence</h3>
+          <div class="formula" role="math" aria-label="Global gradient equivalence">g = (1/P) Σ_r g_r</div>
+          <p>Whether implemented as all-reduce or reduce-scatter plus later gathers, the optimizer should receive the same average gradient over workers.</p>
+          <details>
+            <summary>Decode every symbol</summary>
+            <ul class="symbol-list"><li>g_r: local gradient on worker r</li>
+<li>g: global averaged gradient</li>
+<li>P: worker count</li></ul>
+          </details>
+        </div>
+      </article></div>
+      <button class="complete-button" type="button" data-complete="math">Mark section complete</button>
+    </section>
+
+    <section class="content-section example-section" id="example" data-section="example">
+      
+  <div class="section-head">
+    <p class="eyebrow">05 · Worked example</p>
+    <h2>Model-state memory for one billion parameters</h2>
+    <p class="section-lede">Estimate idealized persistent model-state memory per GPU for N = 1B parameters and P = 8 workers.</p>
+  </div>
+      <ol class="worked-steps"><li>Classic data parallelism: 16 × 1B bytes ≈ 16 GB per GPU.</li>
+<li>Stage 1: 4 GB + 12/8 GB = 5.5 GB per GPU.</li>
+<li>Stage 2: 2 GB + 14/8 GB = 3.75 GB per GPU.</li>
+<li>Stage 3: 16/8 GB = 2 GB per GPU before temporary gathers and runtime buffers.</li></ol>
+      <div class="answer-box"><span>Answer</span><p>Idealized Stage 3 reduces persistent model-state memory from about 16 GB to 2 GB per GPU. Real peak memory is higher because activations, fragmentation, communication buckets, and gathered parameters also matter.</p></div>
+      <button class="complete-button" type="button" data-complete="example">Mark section complete</button>
+    </section>
+
+    <section class="content-section split-section" id="implementation" data-section="implementation">
+      <div>
+  <div class="section-head">
+    <p class="eyebrow">06 · Build it</p>
+    <h2>What changes when theory meets code?</h2>
+    <p class="section-lede">These are the checks that keep a correct-looking implementation from becoming a slow or unstable one.</p>
+  </div></div>
+      <ul class="check-list"><li>Choose the lowest ZeRO stage that fits; higher stages save more memory but add smaller, more frequent communication and lifecycle complexity.</li>
+<li>Use large enough communication buckets and overlap collectives with backward computation to avoid latency-dominated execution.</li>
+<li>Save and restore partition-aware checkpoints; consolidating a full checkpoint can require extra host memory and time.</li>
+<li>Measure peak memory including activations, temporary all-gather buffers, allocator fragmentation, and communication workspaces—not only persistent state formulas.</li></ul>
+      <button class="complete-button" type="button" data-complete="implementation">Mark section complete</button>
+    </section>
+
+    <section class="content-section paper-section" id="paper" data-section="paper">
+      
+  <div class="section-head">
+    <p class="eyebrow">07 · Original paper</p>
+    <h2>Read the paper without getting lost</h2>
+    <p class="section-lede">Use three passes. You are not supposed to understand every appendix on the first read.</p>
+  </div>
+      <div class="reading-grid">
+        <article><span>PASS 1</span><h3>Before reading</h3><ul><li>Write down every tensor Adam stores.</li>
+<li>Review all-reduce, reduce-scatter, and all-gather.</li>
+<li>Understand why data-parallel workers start from identical parameters.</li></ul></article>
+        <article><span>PASS 2</span><h3>While reading</h3><ul><li>Map each ZeRO stage to the state it partitions.</li>
+<li>Separate memory reduction from communication volume.</li>
+<li>Note the additional discussion of activation and temporary-buffer optimizations.</li></ul></article>
+        <article><span>PASS 3</span><h3>After reading</h3><ul><li>Recreate the bytes-per-parameter table.</li>
+<li>Trace one parameter shard through forward, backward, and update.</li>
+<li>Compare ZeRO data parallelism with tensor parallelism.</li></ul></article>
+      </div>
+      <div class="paper-cta">
+        <div><p class="eyebrow">PRIMARY SOURCE</p><h3>ZeRO</h3><p>Rajbhandari et al. · 2019 · arXiv:1910.02054</p></div>
+        <div><a class="button button-primary" href="https://arxiv.org/abs/1910.02054" target="_blank" rel="noreferrer">Abstract ↗</a><a class="button button-secondary" href="https://arxiv.org/pdf/1910.02054" target="_blank" rel="noreferrer">PDF ↗</a></div>
+      </div>
+      <button class="complete-button" type="button" data-complete="paper">Mark section complete</button>
+    </section>
+
+    <section class="content-section recall-section" id="recall" data-section="recall">
+      
+  <div class="section-head">
+    <p class="eyebrow">08 · Remember</p>
+    <h2>The small set of ideas worth carrying forward</h2>
+    
+  </div>
+      <div class="memory-grid"><article><span>1</span><p>ZeRO removes redundant copies, not optimizer math.</p></article>
+<article><span>2</span><p>Stage 1 states, Stage 2 gradients, Stage 3 parameters.</p></article>
+<article><span>3</span><p>Reduce-scatter keeps my gradient shard.</p></article>
+<article><span>4</span><p>All-gather borrows the full layer just in time.</p></article></div>
+      <div class="pitfall-box"><h3>Common traps</h3><ul><li>Believing the 16N/P formula includes activations and every runtime buffer.</li>
+<li>Using tiny communication buckets that turn bandwidth-efficient collectives into latency overhead.</li>
+<li>Loading a consolidated checkpoint independently on every rank and exhausting host memory.</li>
+<li>Calling ZeRO tensor parallelism; ZeRO shards data-parallel state, whereas tensor parallelism partitions layer computation.</li></ul></div>
+      <button class="complete-button" type="button" data-complete="recall">Mark section complete</button>
+    </section>
+
+    <section class="content-section" id="interview" data-section="interview">
+      
+  <div class="section-head">
+    <p class="eyebrow">09 · Interview prep</p>
+    <h2>Questions that reveal real understanding</h2>
+    <p class="section-lede">Say your answer aloud before opening the explanation.</p>
+  </div>
+      <div class="interview-list">
+      <details class="interview-card">
+        <summary><span>Q1</span>What does each ZeRO stage partition?</summary>
+        <p>Stage 1 partitions optimizer states; Stage 2 additionally partitions gradients; Stage 3 additionally partitions model parameters.</p>
+      </details>
+
+      <details class="interview-card">
+        <summary><span>Q2</span>Does ZeRO change the mathematical training update?</summary>
+        <p>No. It reorganizes storage and communication so the logical averaged gradient and optimizer update match ordinary data parallelism, aside from normal floating-point ordering effects.</p>
+      </details>
+
+      <details class="interview-card">
+        <summary><span>Q3</span>Why can ZeRO-3 be slower than ZeRO-2 for a model that already fits?</summary>
+        <p>ZeRO-3 must all-gather parameters around layer execution, creating extra latency, synchronization, and temporary buffers that may not be worth the memory saving.</p>
+      </details></div>
+      <button class="complete-button" type="button" data-complete="interview">Mark section complete</button>
+    </section>
+
+    <section class="content-section quiz-section" id="quiz" data-section="quiz">
+      
+  <div class="section-head">
+    <p class="eyebrow">10 · Self-check</p>
+    <h2>Can you retrieve the core ideas?</h2>
+    <p class="section-lede">Retrieval beats rereading. Check each answer and explain why the alternatives fail.</p>
+  </div>
+      <div class="quiz-list">
+      <fieldset class="quiz-card" data-correct="0" data-explanation="Stage 1 shards optimizer states; Stage 2 adds gradient partitioning.">
+        <legend><span>1</span>What new state does ZeRO Stage 2 shard beyond Stage 1?</legend>
+        <div class="quiz-options">
+          <label><input type="radio" name="quiz-0" value="0"><span>Gradients</span></label>
+<label><input type="radio" name="quiz-0" value="1"><span>Activations only</span></label>
+<label><input type="radio" name="quiz-0" value="2"><span>Input tokens</span></label>
+<label><input type="radio" name="quiz-0" value="3"><span>Attention heads only</span></label>
+        </div>
+        <button class="button button-secondary check-answer" type="button">Check answer</button>
+        <p class="quiz-feedback" aria-live="polite"></p>
+      </fieldset>
+
+      <fieldset class="quiz-card" data-correct="0" data-explanation="Reduce-scatter combines values across ranks and distributes distinct result partitions.">
+        <legend><span>2</span>Which collective naturally produces one reduced gradient shard per worker?</legend>
+        <div class="quiz-options">
+          <label><input type="radio" name="quiz-1" value="0"><span>Reduce-scatter</span></label>
+<label><input type="radio" name="quiz-1" value="1"><span>Broadcast</span></label>
+<label><input type="radio" name="quiz-1" value="2"><span>Point-to-point send only</span></label>
+<label><input type="radio" name="quiz-1" value="3"><span>Barrier</span></label>
+        </div>
+        <button class="button button-secondary check-answer" type="button">Check answer</button>
+        <p class="quiz-feedback" aria-live="polite"></p>
+      </fieldset>
+
+      <fieldset class="quiz-card" data-correct="0" data-explanation="Parameters, gradients, and optimizer states are all partitioned across the P workers.">
+        <legend><span>3</span>What is the idealized ZeRO-3 state-memory scaling with P?</legend>
+        <div class="quiz-options">
+          <label><input type="radio" name="quiz-2" value="0"><span>Approximately 1/P</span></label>
+<label><input type="radio" name="quiz-2" value="1"><span>Approximately P</span></label>
+<label><input type="radio" name="quiz-2" value="2"><span>Constant 16N</span></label>
+<label><input type="radio" name="quiz-2" value="3"><span>Approximately P²</span></label>
+        </div>
+        <button class="button button-secondary check-answer" type="button">Check answer</button>
+        <p class="quiz-feedback" aria-live="polite"></p>
+      </fieldset></div>
+      <div class="score-box" aria-live="polite"><span>Your score</span><strong id="quiz-score">0 / 3</strong></div>
+      <button class="complete-button" type="button" data-complete="quiz">Mark lesson complete</button>
+    </section>
+
+    <section class="finish-section">
+      <p class="eyebrow">END OF PAPER 24</p>
+      <h2>You now own the map. Revisit the math when you need the terrain.</h2>
+      <div class="finish-actions"><a class="button button-primary" href="#top">Review from top ↑</a><button class="button button-secondary" id="download-notes" type="button">Download memory notes</button></div>
+    </section>
+  </main>
+
+  <aside class="progress-dock" aria-label="Lesson completion">
+    <div><span>Lesson progress</span><strong id="completion-label">0%</strong></div>
+    <div class="completion-track"><span id="completion-bar"></span></div>
+  </aside>
+
+  <footer>
+    <div><span class="brand-mark">P/24</span><p>Independent educational notes. Read the original paper for authoritative details.</p></div>
+    <a href="https://arxiv.org/abs/1910.02054" target="_blank" rel="noreferrer">arXiv:1910.02054 ↗</a>
+  </footer>
+  <script>window.PAPER_META = {"slug":"zero-memory-optimization","shortTitle":"ZeRO","memoryHooks":["ZeRO removes redundant copies, not optimizer math.","Stage 1 states, Stage 2 gradients, Stage 3 parameters.","Reduce-scatter keeps my gradient shard.","All-gather borrows the full layer just in time."]};</script>
+  <script src="script.js"></script>
+</body>
+</html>

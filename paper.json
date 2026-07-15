@@ -1,0 +1,167 @@
+{
+  "order": 24,
+  "slug": "zero-memory-optimization",
+  "title": "ZeRO: Memory Optimizations Toward Training Trillion Parameter Models",
+  "shortTitle": "ZeRO",
+  "authors": "Rajbhandari et al.",
+  "year": 2019,
+  "arxiv": "1910.02054",
+  "module": "Distributed Training",
+  "difficulty": "Intermediate",
+  "minutes": 65,
+  "prerequisites": [
+    "Data parallel training",
+    "Adam optimizer states",
+    "Collective communication",
+    "Mixed precision"
+  ],
+  "oneLine": "ZeRO removes data-parallel memory redundancy by partitioning optimizer states, gradients, and parameters across workers while preserving the mathematics of ordinary data parallelism.",
+  "problem": [
+    "Classic data parallelism copies the full parameters, gradients, and optimizer states onto every GPU.",
+    "With mixed-precision Adam, model states can require roughly 16 bytes per parameter before activations, making memory—not FLOPs—the hard limit.",
+    "ZeRO asks how to shard this redundant state without changing the global update or sacrificing useful data-parallel throughput."
+  ],
+  "intuition": [
+    "If every worker owns an identical filing cabinet, most storage is duplication. ZeRO gives each worker a different drawer and gathers a file only when computation needs it.",
+    "The three stages peel redundancy in increasing order: optimizer states first, then gradients, then parameters.",
+    "Reduce-scatter leaves each worker with only its gradient shard; all-gather reconstructs values that must be temporarily available everywhere."
+  ],
+  "visual": {
+    "title": "The ZeRO stage staircase",
+    "caption": "Each higher stage shards another class of model state across P data-parallel workers, reducing persistent memory while increasing coordination demands.",
+    "steps": [
+      "Stage 1 partitions Adam master weights and moment estimates.",
+      "Stage 2 also partitions gradients after reduction.",
+      "Stage 3 also partitions parameters and gathers layer shards just in time.",
+      "All workers still process different data and collectively produce the same logical update as data parallelism."
+    ]
+  },
+  "math": [
+    {
+      "name": "Mixed-precision Adam baseline",
+      "formula": "M_baseline ≈ 16N bytes per worker",
+      "plainEnglish": "A common accounting is 2 bytes for FP16 parameters, 2 for gradients, and 12 for FP32 master parameters plus two Adam moments.",
+      "variables": [
+        "M_baseline: model-state memory per worker",
+        "N: parameter count",
+        "16 bytes: idealized state cost per parameter"
+      ]
+    },
+    {
+      "name": "Idealized stage memory",
+      "formula": "S1: 4N + 12N/P;  S2: 2N + 14N/P;  S3: 16N/P bytes",
+      "plainEnglish": "As ZeRO shards more state across P workers, the replicated portion shrinks until every model-state category is divided by P.",
+      "variables": [
+        "S1, S2, S3: stage memory estimates",
+        "P: data-parallel workers",
+        "N: parameters",
+        "N/P: each worker's shard"
+      ]
+    },
+    {
+      "name": "Global gradient equivalence",
+      "formula": "g = (1/P) Σ_r g_r",
+      "plainEnglish": "Whether implemented as all-reduce or reduce-scatter plus later gathers, the optimizer should receive the same average gradient over workers.",
+      "variables": [
+        "g_r: local gradient on worker r",
+        "g: global averaged gradient",
+        "P: worker count"
+      ]
+    }
+  ],
+  "workedExample": {
+    "title": "Model-state memory for one billion parameters",
+    "setup": "Estimate idealized persistent model-state memory per GPU for N = 1B parameters and P = 8 workers.",
+    "steps": [
+      "Classic data parallelism: 16 × 1B bytes ≈ 16 GB per GPU.",
+      "Stage 1: 4 GB + 12/8 GB = 5.5 GB per GPU.",
+      "Stage 2: 2 GB + 14/8 GB = 3.75 GB per GPU.",
+      "Stage 3: 16/8 GB = 2 GB per GPU before temporary gathers and runtime buffers."
+    ],
+    "answer": "Idealized Stage 3 reduces persistent model-state memory from about 16 GB to 2 GB per GPU. Real peak memory is higher because activations, fragmentation, communication buckets, and gathered parameters also matter."
+  },
+  "implementation": [
+    "Choose the lowest ZeRO stage that fits; higher stages save more memory but add smaller, more frequent communication and lifecycle complexity.",
+    "Use large enough communication buckets and overlap collectives with backward computation to avoid latency-dominated execution.",
+    "Save and restore partition-aware checkpoints; consolidating a full checkpoint can require extra host memory and time.",
+    "Measure peak memory including activations, temporary all-gather buffers, allocator fragmentation, and communication workspaces—not only persistent state formulas."
+  ],
+  "readingGuide": {
+    "before": [
+      "Write down every tensor Adam stores.",
+      "Review all-reduce, reduce-scatter, and all-gather.",
+      "Understand why data-parallel workers start from identical parameters."
+    ],
+    "while": [
+      "Map each ZeRO stage to the state it partitions.",
+      "Separate memory reduction from communication volume.",
+      "Note the additional discussion of activation and temporary-buffer optimizations."
+    ],
+    "after": [
+      "Recreate the bytes-per-parameter table.",
+      "Trace one parameter shard through forward, backward, and update.",
+      "Compare ZeRO data parallelism with tensor parallelism."
+    ]
+  },
+  "memoryHooks": [
+    "ZeRO removes redundant copies, not optimizer math.",
+    "Stage 1 states, Stage 2 gradients, Stage 3 parameters.",
+    "Reduce-scatter keeps my gradient shard.",
+    "All-gather borrows the full layer just in time."
+  ],
+  "interview": [
+    {
+      "question": "What does each ZeRO stage partition?",
+      "answer": "Stage 1 partitions optimizer states; Stage 2 additionally partitions gradients; Stage 3 additionally partitions model parameters."
+    },
+    {
+      "question": "Does ZeRO change the mathematical training update?",
+      "answer": "No. It reorganizes storage and communication so the logical averaged gradient and optimizer update match ordinary data parallelism, aside from normal floating-point ordering effects."
+    },
+    {
+      "question": "Why can ZeRO-3 be slower than ZeRO-2 for a model that already fits?",
+      "answer": "ZeRO-3 must all-gather parameters around layer execution, creating extra latency, synchronization, and temporary buffers that may not be worth the memory saving."
+    }
+  ],
+  "pitfalls": [
+    "Believing the 16N/P formula includes activations and every runtime buffer.",
+    "Using tiny communication buckets that turn bandwidth-efficient collectives into latency overhead.",
+    "Loading a consolidated checkpoint independently on every rank and exhausting host memory.",
+    "Calling ZeRO tensor parallelism; ZeRO shards data-parallel state, whereas tensor parallelism partitions layer computation."
+  ],
+  "quiz": [
+    {
+      "question": "What new state does ZeRO Stage 2 shard beyond Stage 1?",
+      "choices": [
+        "Gradients",
+        "Activations only",
+        "Input tokens",
+        "Attention heads only"
+      ],
+      "correct": 0,
+      "explanation": "Stage 1 shards optimizer states; Stage 2 adds gradient partitioning."
+    },
+    {
+      "question": "Which collective naturally produces one reduced gradient shard per worker?",
+      "choices": [
+        "Reduce-scatter",
+        "Broadcast",
+        "Point-to-point send only",
+        "Barrier"
+      ],
+      "correct": 0,
+      "explanation": "Reduce-scatter combines values across ranks and distributes distinct result partitions."
+    },
+    {
+      "question": "What is the idealized ZeRO-3 state-memory scaling with P?",
+      "choices": [
+        "Approximately 1/P",
+        "Approximately P",
+        "Constant 16N",
+        "Approximately P²"
+      ],
+      "correct": 0,
+      "explanation": "Parameters, gradients, and optimizer states are all partitioned across the P workers."
+    }
+  ]
+}
